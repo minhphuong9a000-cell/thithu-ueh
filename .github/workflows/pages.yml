@@ -1,0 +1,63 @@
+name: Publish ThiThu
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: read
+concurrency:
+  group: thithu-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Prepare static website
+        run: |
+          mkdir -p _site
+          cp index.html _site/index.html
+          touch _site/.nojekyll
+          printf '%s\n' "$GITHUB_SHA" > _site/build-version.txt
+          cp _site/index.html "_site/thithu-${GITHUB_SHA:0:8}.html"
+          python - <<'PY'
+          import re,json,pathlib
+          s=pathlib.Path('_site/index.html').read_text()
+          bank=json.loads(re.search(r'<script id="bank" type="application/json">(.*?)</script>',s,re.S)[1])
+          assert set(bank)=={'K47','K48','K49','K50'}
+          print('Bank verified:', {k:len(v) for k,v in bank.items()})
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+          name: github-pages-${{ github.run_attempt }}
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Verify public website
+        run: |
+          base="https://minhphuong9a000-cell.github.io/thithu-ueh"
+          for n in $(seq 1 12); do
+            if curl -fsSL --max-time 12 "$base/build-version.txt?v=$GITHUB_SHA" -o /tmp/version && grep -Fxq "$GITHUB_SHA" /tmp/version && curl -fsSL --max-time 12 "$base/thithu-${GITHUB_SHA:0:8}.html" -o /tmp/live.html && grep -Fq 'id="bank"' /tmp/live.html; then
+              echo "LIVE VERIFIED URL: $base/thithu-${GITHUB_SHA:0:8}.html"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
