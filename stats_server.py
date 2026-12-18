@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 import psycopg
 ORIGIN="https://minhphuong9a000-cell.github.io"
 def connect():
-    return psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=12)
+    return psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=30)
 def init():
     with connect() as c:
         c.execute("CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, first_seen DOUBLE PRECISION NOT NULL,last_seen DOUBLE PRECISION NOT NULL)")
@@ -25,7 +25,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type","application/json")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
     def do_OPTIONS(self):
         if self.path!="/api/stats" or self.headers.get("Origin")!=ORIGIN:
             self.respond(403,{"error":"Forbidden"});return
@@ -62,7 +65,9 @@ class Handler(BaseHTTPRequestHandler):
                 if event=="complete":c.execute("INSERT INTO completions VALUES(%s,%s) ON CONFLICT DO NOTHING",(aid,now))
                 result={"online":c.execute("SELECT count(*) FROM sessions WHERE last_seen>=%s",(now-300,)).fetchone()[0],"today":c.execute("SELECT count(*) FROM daily WHERE day=%s",(day,)).fetchone()[0],"total":c.execute("SELECT count(*) FROM sessions").fetchone()[0],"completed":c.execute("SELECT count(*) FROM completions").fetchone()[0]}
             self.respond(200,result)
-        except Exception:self.respond(503,{"error":"Statistics unavailable"})
+        except Exception as exc:
+            print(f"Statistics request failed: {type(exc).__name__}",flush=True)
+            self.respond(503,{"error":"Statistics unavailable"})
 if __name__=="__main__":
     init()
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
